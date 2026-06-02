@@ -1,0 +1,149 @@
+const { Client, GatewayIntentBits } = require("discord.js");
+const {
+    joinVoiceChannel,
+    createAudioPlayer,
+    createAudioResource,
+    AudioPlayerStatus,
+    NoSubscriberBehavior
+} = require("@discordjs/voice");
+
+const play = require("play-dl");
+
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent,
+        GatewayIntentBits.GuildVoiceStates
+    ]
+});
+
+let voiceChannelId = null;
+let connection = null;
+let player = null;
+let volume = 0.5;
+
+// 🔐 تعيين الروم
+async function setVoiceChannel(channel) {
+    voiceChannelId = channel.id;
+
+    connection = joinVoiceChannel({
+        channelId: channel.id,
+        guildId: channel.guild.id,
+        adapterCreator: channel.guild.voiceAdapterCreator,
+        selfDeaf: false
+    });
+
+    console.log("Locked to voice channel:", channel.id);
+}
+
+// 🔁 إعادة الاتصال
+async function reconnect(message) {
+    if (!voiceChannelId) return;
+
+    const channel = message.guild.channels.cache.get(voiceChannelId);
+    if (!channel) return;
+
+    connection = joinVoiceChannel({
+        channelId: channel.id,
+        guildId: message.guild.id,
+        adapterCreator: message.guild.voiceAdapterCreator,
+        selfDeaf: false
+    });
+}
+
+client.on("messageCreate", async (message) => {
+    if (message.author.bot) return;
+
+    const args = message.content.trim().split(" ");
+    const cmd = args.shift();
+    const query = args.join(" ");
+
+    // 📌 setroom
+    if (cmd === "setroom") {
+        if (!message.member.voice.channel)
+            return message.reply("ادخل روم صوتي أولاً 🎤");
+
+        await setVoiceChannel(message.member.voice.channel);
+        return message.reply("📌 تم تثبيت الروم الصوتي");
+    }
+
+    // 🎧 تشغيل
+    if (["ش", "شغل", "p", "play"].includes(cmd)) {
+        if (!voiceChannelId)
+            return message.reply("حدد الروم أولاً بـ setroom");
+
+        const channel = message.guild.channels.cache.get(voiceChannelId);
+
+        try {
+            const result = await play.search(query, { limit: 1 });
+            if (!result.length)
+                return message.reply("ما لقيت شيء 😢");
+
+            const song = result[0];
+
+            connection = joinVoiceChannel({
+                channelId: channel.id,
+                guildId: message.guild.id,
+                adapterCreator: message.guild.voiceAdapterCreator,
+                selfDeaf: false
+            });
+
+            const stream = await play.stream(song.url);
+
+            player = createAudioPlayer({
+                behaviors: {
+                    noSubscriber: NoSubscriberBehavior.Play
+                }
+            });
+
+            const resource = createAudioResource(stream.stream, {
+                inputType: stream.type
+            });
+
+            player.play(resource);
+            connection.subscribe(player);
+
+            message.reply(`🎶 تشغيل: **${song.title}**`);
+
+            player.on("error", () => {
+                reconnect(message);
+            });
+
+        } catch (err) {
+            console.log(err);
+            message.reply("❌ خطأ في التشغيل");
+        }
+    }
+
+    // ⏹️ وقف
+    if (cmd === "وقف") {
+        if (player) player.stop();
+        message.reply("⏹️ تم الإيقاف");
+    }
+
+    // ⏭️ تخطي
+    if (cmd === "س") {
+        if (player) player.stop();
+        message.reply("⏭️ تم التخطي");
+    }
+
+    // 🔊 الصوت
+    if (cmd === "ص" || cmd === "v") {
+        const val = parseInt(args[0]);
+        if (isNaN(val) || val < 0 || val > 100)
+            return message.reply("اكتب رقم من 0 إلى 100");
+
+        volume = val / 100;
+        message.reply(`🔊 تم ضبط الصوت: ${val}%`);
+    }
+});
+
+// 🔁 Auto Rejoin
+client.on("voiceStateUpdate", () => {
+    if (voiceChannelId) {
+        console.log("Checking voice connection...");
+    }
+});
+
+client.login(process.env.TOKEN);
